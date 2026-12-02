@@ -1,0 +1,96 @@
+x-app: &app
+  build: .
+  image: uni-python-ipfs:local
+  healthcheck:
+    test: ["CMD", "python", "-c", "from urllib.request import urlopen; urlopen('http://127.0.0.1:8000/openapi.json', timeout=2).close()"]
+    interval: 2s
+    timeout: 3s
+    retries: 20
+
+x-node: &node
+  <<: *app
+  networks:
+    default:
+      aliases: [ipfs-nodes]
+
+x-postgres: &postgres
+  image: postgres:16-alpine
+  environment:
+    POSTGRES_DB: ipfs
+    POSTGRES_USER: ipfs
+    POSTGRES_PASSWORD: ipfs
+  healthcheck:
+    test: ["CMD", "pg_isready", "-h", "127.0.0.1", "-U", "ipfs", "-d", "ipfs"]
+    interval: 2s
+    timeout: 3s
+    retries: 20
+
+services:
+  ipfs-node-1:
+    <<: *node
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@postgres-1/ipfs
+      IPFS_PEER: http://ipfs-node-2:8000
+      IPFS_DISCOVERY_HOST: ipfs-nodes
+    depends_on:
+      postgres-1:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${IPFS_NODE_1_PORT:-8001}:8000"
+
+  ipfs-node-2:
+    <<: *node
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@postgres-2/ipfs
+      IPFS_PEER: http://ipfs-node-1:8000
+      IPFS_DISCOVERY_HOST: ipfs-nodes
+    depends_on:
+      postgres-2:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${IPFS_NODE_2_PORT:-8002}:8000"
+
+  ipfs-node-3:
+    <<: *node
+    profiles: [replica]
+    environment:
+      DATABASE_URL: postgresql://ipfs:ipfs@postgres-3/ipfs
+      IPFS_PEER: http://ipfs-node-1:8000
+      IPFS_DISCOVERY_HOST: ipfs-nodes
+    depends_on:
+      postgres-3:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${IPFS_NODE_3_PORT:-8003}:8000"
+
+  uploader:
+    <<: *app
+    command: ["uvicorn", "uploader.main:app", "--host", "0.0.0.0", "--port", "8000"]
+    environment:
+      IPFS_NODE: http://ipfs-node-1:8000
+    depends_on:
+      ipfs-node-1:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:${UPLOADER_PORT:-8000}:8000"
+
+  postgres-1:
+    <<: *postgres
+    volumes:
+      - postgres-1-data:/var/lib/postgresql/data
+
+  postgres-2:
+    <<: *postgres
+    volumes:
+      - postgres-2-data:/var/lib/postgresql/data
+
+  postgres-3:
+    <<: *postgres
+    profiles: [replica]
+    volumes:
+      - postgres-3-data:/var/lib/postgresql/data
+
+volumes:
+  postgres-1-data:
+  postgres-2-data:
+  postgres-3-data:
